@@ -1,7 +1,11 @@
 import sqlite3
 import time
+import os
+from dotenv import load_dotenv
 
-DB_PATH = "beauty.db"
+load_dotenv()
+
+DB_PATH = os.getenv("DB_PATH", "beauty.db")
 MAX_ROWS = 100
 TIMEOUT_SECONDS = 10
 
