@@ -1,3 +1,4 @@
 *.csv
 beauty.db
-*.env
+.env
+.DS_Store
