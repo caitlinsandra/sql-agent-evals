@@ -6,9 +6,26 @@ from tools import get_schema
 from tools import run_sql
 
 load_dotenv()
-
 client = OpenAI()
 user_question = input("Ask a question: ")
+MAX_ROUNDS = 8
+
+instructions =  """
+    You are a beauty data analyst specializing in Sephora products.
+    Your job is to analyze product information, prices, customer
+    reviews, ratings, and customer satisfaction.
+
+    Base your answers on the provided database results.
+    Never invent statistics or product information.
+    If the necessary data is unavailable, say so.
+    Provide clear and concise answers.
+
+    If a tool returns an error, analyze the error and attempt
+    to correct it by calling the appropriate tool again.
+    Do not just suggest a corrected SQL query. Execute it
+    and verify the results before providing a final answer.
+    If the error cannot be resolved, explain the limitation.
+    """
 
 tools = [
     {
@@ -46,46 +63,66 @@ response = client.responses.create(
     model = "gpt-6.3-astra",
     input = user_question,
     tools = tools,
-    tool_choice={"type": "function", "name": "run_sql"},
-    instructions =  """
-    You are a beauty data analyst specializing in Sephora products.
-    Your job is to analyze product information, prices, customer
-    reviews, ratings, and customer satisfaction.
-
-    Base your answers on the provided database results.
-    Never invent statistics or product information.
-    If the necessary data is unavailable, say so.
-    Provide clear and concise answers.
-    """
+    instructions = instructions
 )
 
-for item in response.output:
-    if item.type == "function_call":
+
+for round_number in range(MAX_ROUNDS):
+    tool_calls = []
+
+    # Collect all requested tools
+    for item in response.output:
+        if item.type == "function_call":
+            tool_calls.append(item)
+
+    # Check if the model has finished answering
+    if not tool_calls:
+        if response.output_text:
+            print(response.output_text)
+        else:
+            print("No answer was returned.")
+        break
+
+    # Execute the requested tools
+    tool_results = []
+
+    for item in tool_calls:
         print("Tool requested:", item.name)
 
-        if item.name == "get_schema":
-            result = get_schema()
+        try:
+            if item.name == "get_schema":
+                result = get_schema()
 
-        elif item.name == "run_sql":
-            arguments = json.loads(item.arguments)
-            query = arguments["query"]
-            result = run_sql(query)
+            elif item.name == "run_sql":
+                arguments = json.loads(item.arguments)
+                query = arguments["query"]
+                print("SQL:", query)
+                result = run_sql(query)
 
-        else:
-            continue
+            else:
+                result = {"error": "Unknown tool"}
+        
+        except Exception as e:
+            print("Tool error:", str(e))
+            result = {"error": str(e)}
 
-        final_response = client.responses.create(
-            model="gpt-6.3-astra",
-            previous_response_id=response.id,
-            input=[
-                {
-                    "type": "function_call_output",
-                    "call_id": item.call_id,
-                    "output": json.dumps(result)
-                }
-            ]
-        )
+        # Collect each tool result
+        tool_results.append({
+            "type": "function_call_output",
+            "call_id": item.call_id,
+            "output": json.dumps(result)
+        })
 
-        print(final_response.output_text)
+    # Send all tool results back to OpenAI
+    # Update response and repeat
+    response = client.responses.create(
+        model="gpt-6.3-astra",
+        previous_response_id=response.id,
+        input=tool_results,
+        tools=tools,
+        instructions = instructions
+    )
+
+    print(response.output_text)
 
 
