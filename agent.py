@@ -2,11 +2,11 @@ import os
 import json
 import uuid
 import time
-from logger import log_event, log_model_call
 from dotenv import load_dotenv
 from openai import OpenAI
 from tools import get_schema
 from tools import run_sql
+from logger import log_event, log_model_call, log_tool_call
 
 load_dotenv()
 client = OpenAI()
@@ -15,6 +15,9 @@ user_question = input("Ask a question: ")
 
 run_id = str(uuid.uuid4())
 start_time = time.perf_counter()
+total_input_tokens = 0
+total_output_tokens = 0
+total_tokens = 0
 
 log_event(run_id, {
     "event": "run_start",
@@ -84,6 +87,14 @@ response = client.responses.create(
 model_duration = time.perf_counter() - model_start
 log_model_call(run_id, 0, response, model_duration)
 
+if response.usage is not None:
+    total_input_tokens += response.usage.input_tokens
+    total_output_tokens += response.usage.output_tokens
+    total_tokens += response.usage.total_tokens
+
+final_answer = None
+rounds_used = 0
+hit_limit = False
 
 for round_number in range(MAX_ROUNDS):
     tool_calls = []
@@ -96,16 +107,22 @@ for round_number in range(MAX_ROUNDS):
     # Check if the model has finished answering
     if not tool_calls:
         if response.output_text:
-            print(response.output_text)
+            final_answer = response.output_text
         else:
-            print("No answer was returned.")
+            final_answer = "No answer was returned."
+
+        print(final_answer)
         break
 
     # Execute the requested tools
+    rounds_used += 1
     tool_results = []
 
     for item in tool_calls:
         print("Tool requested:", item.name)
+
+        tool_start = time.perf_counter()
+        arguments = {}
 
         try:
             if item.name == "get_schema":
@@ -123,6 +140,17 @@ for round_number in range(MAX_ROUNDS):
         except Exception as e:
             print("Tool error:", str(e))
             result = {"error": str(e)}
+        
+        tool_duration = time.perf_counter() - tool_start
+
+        log_tool_call(
+            run_id,
+            round_number,
+            item.name,
+            arguments,
+            result,
+            tool_duration
+        )
 
         # Collect each tool result
         tool_results.append({
@@ -132,7 +160,6 @@ for round_number in range(MAX_ROUNDS):
         })
 
     # Send all tool results back to OpenAI
-    # Update response and repeat
     model_start = time.perf_counter()
 
     response = client.responses.create(
@@ -147,12 +174,33 @@ for round_number in range(MAX_ROUNDS):
 
     log_model_call(run_id, round_number + 1, response, model_duration)
 
+    if response.usage is not None:
+        total_input_tokens += response.usage.input_tokens
+        total_output_tokens += response.usage.output_tokens
+        total_tokens += response.usage.total_tokens
+
 else:
     if any(item.type == "function_call" for item in response.output):
-        print("Maximum tool rounds reached. Unable to complete the request.")
+        hit_limit = True
+        final_answer = "Maximum tool rounds reached. Unable to complete the request."
     elif response.output_text:
-        print(response.output_text)
+        final_answer = response.output_text
     else:
-        print("No answer was returned.")
+        final_answer = "No answer was returned."
+
+    print(final_answer)
+
+total_duration = time.perf_counter() - start_time
+
+log_event(run_id, {
+    "event": "run_end",
+    "final_answer": final_answer,
+    "rounds_used": rounds_used,
+    "duration_seconds": total_duration,
+    "total_input_tokens": total_input_tokens,
+    "total_output_tokens": total_output_tokens,
+    "total_tokens": total_tokens,
+    "hit_limit": hit_limit
+})
 
 

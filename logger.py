@@ -23,3 +23,29 @@ def log_model_call(run_id, round_number, response, model_duration):
         "output_tokens": response.usage.output_tokens,
         "total_tokens": response.usage.total_tokens
     })
+
+def log_tool_call(run_id, round_number, tool_name, arguments, result, tool_duration):
+    error = None
+
+    if isinstance(result, dict):
+        error = result.get("error")
+        rows = result.get("rows", [])
+
+        result_summary = {
+            "columns": result.get("columns", []),
+            "row_count": len(rows),
+            "preview": rows[:3],
+            "truncated": result.get("truncated", False)
+        }
+    else:
+        result_summary = result
+
+    log_event(run_id, {
+        "event": "tool_call",
+        "round": round_number,
+        "tool_name": tool_name,
+        "arguments": arguments,
+        "duration_seconds": tool_duration,
+        "result_summary": result_summary,
+        "error": error
+    })
