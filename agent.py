@@ -1,5 +1,8 @@
 import os
 import json
+import uuid
+import time
+from logger import log_event, log_model_call
 from dotenv import load_dotenv
 from openai import OpenAI
 from tools import get_schema
@@ -7,7 +10,17 @@ from tools import run_sql
 
 load_dotenv()
 client = OpenAI()
+
 user_question = input("Ask a question: ")
+
+run_id = str(uuid.uuid4())
+start_time = time.perf_counter()
+
+log_event(run_id, {
+    "event": "run_start",
+    "question": user_question,
+})
+
 MAX_ROUNDS = 8
 
 instructions =  """
@@ -59,12 +72,17 @@ tools = [
     }
 ]
 
+model_start = time.perf_counter()
+
 response = client.responses.create(
-    model = "gpt-6.3-astra",
-    input = user_question,
-    tools = tools,
-    instructions = instructions
+    model="gpt-6.3-astra",
+    input=user_question,
+    tools=tools,
+    instructions=instructions
 )
+
+model_duration = time.perf_counter() - model_start
+log_model_call(run_id, 0, response, model_duration)
 
 
 for round_number in range(MAX_ROUNDS):
@@ -115,14 +133,26 @@ for round_number in range(MAX_ROUNDS):
 
     # Send all tool results back to OpenAI
     # Update response and repeat
+    model_start = time.perf_counter()
+
     response = client.responses.create(
         model="gpt-6.3-astra",
         previous_response_id=response.id,
         input=tool_results,
         tools=tools,
-        instructions = instructions
+        instructions=instructions
     )
 
-    print(response.output_text)
+    model_duration = time.perf_counter() - model_start
+
+    log_model_call(run_id, round_number + 1, response, model_duration)
+
+else:
+    if any(item.type == "function_call" for item in response.output):
+        print("Maximum tool rounds reached. Unable to complete the request.")
+    elif response.output_text:
+        print(response.output_text)
+    else:
+        print("No answer was returned.")
 
 
