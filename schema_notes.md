@@ -15,3 +15,11 @@ review_text, review_title, skin_tone, eye_color, skin_type, hair_color,
 product_id, product_name, brand_name, price_usd
 
 Join key: product_id
+
+
+## Dataset limitations
+- Customer reviews are available exclusively for Skincare products.
+- Some mini and full-size product variants share identical customer reviews.
+- Products are treated as distinct catalog entries based on product_id.
+- Review counts represent recorded review rows and may include shared reviews across product variants.
+- Catalog product ratings and average individual customer review ratings are different metrics.
