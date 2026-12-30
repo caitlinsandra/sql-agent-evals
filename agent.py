@@ -71,7 +71,7 @@ tools = [
         "type": "function",
         "name": "get_schema",
         "strict": True,
-        "description": "Returns the names of all database tables and their columns. Use this tool to understand the database structure before writing SQL queries.",
+        "description": "Returns table names, column names, data types, and primary key information. Use this tool to understand the database structure before writing SQL queries.",
         "parameters": {
             "type": "object",
             "properties": {},
