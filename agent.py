@@ -3,13 +3,36 @@ import json
 import uuid
 import time
 from dotenv import load_dotenv
-from openai import OpenAI
+from openai import OpenAI, APIError
 from tools import get_schema
 from tools import run_sql
 from logger import log_event, log_model_call, log_tool_call
 
 load_dotenv()
 client = OpenAI()
+
+def call_model(run_id, round_number, **kwargs):
+    model_start = time.perf_counter()
+
+    try:
+        response = client.responses.create(**kwargs)
+
+    except APIError as e:
+        model_duration = time.perf_counter() - model_start
+
+        log_event(run_id, {
+            "event": "api_error",
+            "round": round_number,
+            "duration_seconds": model_duration,
+            "error": str(e)
+        })
+
+        return None
+
+    model_duration = time.perf_counter() - model_start
+    log_model_call(run_id, round_number, response, model_duration)
+
+    return response
 
 user_question = input("Ask a question: ")
 
@@ -75,17 +98,32 @@ tools = [
     }
 ]
 
-model_start = time.perf_counter()
-
-response = client.responses.create(
+# FIRST API CALL
+response = call_model(
+    run_id,
+    0,
     model="gpt-6.3-astra",
     input=user_question,
     tools=tools,
     instructions=instructions
 )
 
-model_duration = time.perf_counter() - model_start
-log_model_call(run_id, 0, response, model_duration)
+if response is None:
+    print("Unable to communicate with OpenAI.")
+
+    log_event(run_id, {
+        "event": "run_end",
+        "final_answer": None,
+        "rounds_used": 0,
+        "duration_seconds": time.perf_counter() - start_time,
+        "total_input_tokens": 0,
+        "total_output_tokens": 0,
+        "total_tokens": 0,
+        "hit_limit": False,
+        "status": "api_error"
+    })
+
+    raise SystemExit(1)
 
 if response.usage is not None:
     total_input_tokens += response.usage.input_tokens
@@ -159,10 +197,11 @@ for round_number in range(MAX_ROUNDS):
             "output": json.dumps(result)
         })
 
+    # SECOND API CALL
     # Send all tool results back to OpenAI
-    model_start = time.perf_counter()
-
-    response = client.responses.create(
+    response = call_model(
+        run_id,
+        round_number + 1,
         model="gpt-6.3-astra",
         previous_response_id=response.id,
         input=tool_results,
@@ -170,9 +209,10 @@ for round_number in range(MAX_ROUNDS):
         instructions=instructions
     )
 
-    model_duration = time.perf_counter() - model_start
-
-    log_model_call(run_id, round_number + 1, response, model_duration)
+    if response is None:
+        final_answer = "Unable to communicate with OpenAI."
+        print(final_answer)
+        break
 
     if response.usage is not None:
         total_input_tokens += response.usage.input_tokens
@@ -200,7 +240,8 @@ log_event(run_id, {
     "total_input_tokens": total_input_tokens,
     "total_output_tokens": total_output_tokens,
     "total_tokens": total_tokens,
-    "hit_limit": hit_limit
+    "hit_limit": hit_limit,
+    "status": "api_error" if response is None else (
+        "round_limit" if hit_limit else "completed"
+    )
 })
-
-

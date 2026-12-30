@@ -15,13 +15,21 @@ def log_event(run_id: str, event: dict):
         file.write(json_line + "\n")
 
 def log_model_call(run_id, round_number, response, model_duration):
+    usage = response.usage
+
     log_event(run_id, {
         "event": "model_call",
         "round": round_number,
         "duration_seconds": model_duration,
-        "input_tokens": response.usage.input_tokens,
-        "output_tokens": response.usage.output_tokens,
-        "total_tokens": response.usage.total_tokens
+        "input_tokens": usage.input_tokens if usage else None,
+        "output_tokens": usage.output_tokens if usage else None,
+        "total_tokens": usage.total_tokens if usage else None,
+        "tool_requests": [
+            {"name": item.name, "arguments": item.arguments}
+            for item in response.output
+            if item.type == "function_call"
+        ],
+        "response_text": response.output_text
     })
 
 def log_tool_call(run_id, round_number, tool_name, arguments, result, tool_duration):
