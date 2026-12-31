@@ -23,10 +23,11 @@ def _quote_ident(name: str) -> str:
     return '"' + name.replace('"', '""') + '"'
 
 
-def _connect_readonly():
-    """Open a read-only SQLite connection. Caller must close it."""
-    uri = Path(DB_PATH).resolve().as_uri() + "?mode=ro"
-    return sqlite3.connect(uri, uri=True)
+def _connect_readonly(db_path: str):
+    return sqlite3.connect(
+        Path(db_path).resolve().as_uri() + "?mode=ro",
+        uri=True
+    )
 
 
 def _authorizer(allow_table_info=False):
@@ -263,11 +264,11 @@ def _json_safe_row(row):
     return tuple(_json_safe_value(value) for value in row)
 
 
-def get_schema() -> str:
+def get_schema(db_path: str | None = None):
     """Return every table and its columns, types, and primary keys."""
     conn = None
     try:
-        conn = _connect_readonly()
+        conn = _connect_readonly(db_path or DB_PATH)
         conn.set_authorizer(_authorizer(allow_table_info=True))
         cur = conn.cursor()
         tables = [r[0] for r in cur.execute(
@@ -292,7 +293,7 @@ def get_schema() -> str:
             conn.close()
 
 
-def run_sql(query: str) -> dict:
+def run_sql(query: str, db_path: str | None = None) -> dict:
     """Run one read-only SELECT query, with a row cap and a timeout.
 
     Returned rows remain tuples. BLOB values are base64-encoded ASCII strings
@@ -307,7 +308,7 @@ def run_sql(query: str) -> dict:
     conn = None
     start = time.monotonic()
     try:
-        conn = _connect_readonly()
+        conn = _connect_readonly(db_path or DB_PATH)
         conn.set_authorizer(_authorizer(allow_table_info=False))
         conn.set_progress_handler(
             lambda: 1 if _timed_out(start) else 0, 1000

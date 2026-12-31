@@ -1,7 +1,11 @@
 *.csv
-beauty.db
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
 .env
 .DS_Store
 .venv/
 __pycache__/
 logs/
+test-reports/

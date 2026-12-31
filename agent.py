@@ -2,6 +2,7 @@ import os
 import json
 import uuid
 import time
+from config import DATABASES, get_database
 from dotenv import load_dotenv
 from openai import OpenAI, APIError
 from tools import get_schema
@@ -14,22 +15,17 @@ client = OpenAI()
 MAX_ROUNDS = 8
 MODEL_NAME = "gpt-6.3-astra"
 
-instructions =  """
-    You are a beauty data analyst specializing in Sephora products.
-    Your job is to analyze product information, prices, customer
-    reviews, ratings, and customer satisfaction.
-
-    Base your answers on the provided database results.
-    Never invent statistics or product information.
-    If the necessary data is unavailable, say so.
-    Provide clear and concise answers.
-
-    If a tool returns an error, analyze the error and attempt
-    to correct it by calling the appropriate tool again.
-    Do not just suggest a corrected SQL query. Execute it
-    and verify the results before providing a final answer.
-    If the error cannot be resolved, explain the limitation.
-    """
+GENERAL_INSTRUCTIONS = """
+You are a data analytics agent that answers natural-language questions by analyzing relational databases. 
+Use the available tools to inspect the database schema, generate SQL queries, and analyze query results. 
+Understand the database structure before writing SQL queries. Base your answers on the provided database results. 
+Never invent statistics, records, or information. If the necessary data is unavailable, say so.
+Only execute read-only SQL queries. Never modify or delete database records.
+Provide clear and concise answers. Follow the user's requested filters, ranking, and precision.
+If a tool returns an error, analyze the error and attempt to correct it by calling the appropriate tool again.
+Do not just suggest a corrected SQL query. Execute it and verify the results before providing a final answer. 
+If the error cannot be resolved, explain the limitation.
+"""
 
 tools = [
     {
@@ -88,11 +84,14 @@ def call_model(run_id, round_number, **kwargs):
     return response
 
 
-def run_agent(question: str, verbose: bool = False) -> dict:
+def run_agent(question: str, verbose: bool = False,  database_name: str = "beauty") -> dict:
     """Run the tool-using agent for one natural-language question.
-
     Returns structured run metadata. Does not read CLI input.
     """
+    database = get_database(database_name)
+    db_path = database["path"]
+    instructions = GENERAL_INSTRUCTIONS + "\n" + database["context"]
+
     run_id = str(uuid.uuid4())
     start_time = time.perf_counter()
     total_input_tokens = 0
@@ -193,14 +192,14 @@ def run_agent(question: str, verbose: bool = False) -> dict:
 
             try:
                 if item.name == "get_schema":
-                    result = get_schema()
+                    result = get_schema(db_path)
 
                 elif item.name == "run_sql":
                     arguments = json.loads(item.arguments)
                     query = arguments["query"]
                     if verbose:
                         print("SQL:", query)
-                    result = run_sql(query)
+                    result = run_sql(query, db_path)
                     sql_queries.append(query)
                     sql_results.append(result)
 
@@ -311,7 +310,25 @@ def run_agent(question: str, verbose: bool = False) -> dict:
 
 
 if __name__ == "__main__":
+    print("Available databases:")
+
+    for key, value in DATABASES.items():
+        print(f"- {key}: {value['name']}")
+
+    database_name = input("Select a database: ").strip().lower()
+
+    if database_name not in DATABASES:
+        print(f"Unknown database: {database_name}")
+        raise SystemExit(1)
+
     user_question = input("Ask a question: ")
-    result = run_agent(user_question, verbose=True)
+
+    result = run_agent(
+        user_question,
+        verbose=True,
+        database_name=database_name
+    )
+
     if result.get("first_call_failed"):
         raise SystemExit(1)
+

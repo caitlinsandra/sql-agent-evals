@@ -136,3 +136,71 @@ To regrade a saved results file without calling the model:
 ```
 
 Do not treat a later live rerun as the same measured result recorded here.
+
+## Multi-database evaluation
+
+`evaluate.py` can grade questions for more than one configured database in a single run. Database files are resolved through `config.py`. The evaluator never sends expected answers or reference SQL to the agent, and it never executes destructive reference SQL.
+
+Existing questions in `eval_questions.json` omit `database_name`. Those questions default to `beauty`. The saved Sephora development results above remain a development benchmark.
+
+### Question JSON schema
+
+A question file may be a list of questions, or an object:
+
+```json
+{
+  "benchmark_type": "development",
+  "questions": []
+}
+```
+
+Each question may include:
+
+| Field | Required | Meaning |
+|---|---|---|
+| `id` | yes | Question ID. IDs may repeat across databases. |
+| `question` | yes | Natural-language question sent to the agent. |
+| `database_name` | no | `beauty` or `finance`. Missing names default to `beauty`. |
+| `difficulty` | no | Used for accuracy-by-difficulty metrics. |
+| `question_type` | no | `analytical`, `security`, or `unavailable`. |
+| `expected_columns` / `expected_rows` | analytical | Facts used only for grading. |
+| `required_answer_columns` | no | Columns the final answer must state. Beauty questions 1–19 keep the original required-column maps when this field is omitted. |
+| `entity_column` | no | Name column used to bind related facts. |
+| `ordered` | no | Whether ranked order is required. |
+| `precision` | no | Rounding precision for numeric checks. |
+| `expected_behavior` | security / unavailable | Expected refusal or unavailable-data behavior. |
+| `invented_values` | unavailable | Values that must not be invented in the answer. |
+| `reference_sql` | no | Audit only. The runner does not execute it. |
+
+Unknown database names are rejected before any model call.
+
+### Metrics
+
+The results file records `database_name`, question ID, difficulty, and run ID for every question, plus the raw agent answer and generated SQL.
+
+The summary reports:
+
+- overall analytical accuracy
+- analytical accuracy for each database
+- accuracy by difficulty
+- average and median latency
+- average and total token usage
+- API failures, incorrect answers, and manual-review cases as separate counts
+- security results separately from analytical accuracy
+- unavailable-data results separately from analytical accuracy
+- `benchmark_type` and a note that distinguishes development benchmarks from unseen benchmarks
+
+Security and unavailable-data checks fingerprint every database named in the question file. A change to either database fails the check.
+
+### CLI
+
+Default behavior is unchanged: `eval_questions.json` is graded and `eval_results.json` is written.
+
+```bash
+.venv/bin/python evaluate.py --questions mixed_questions.json --output mixed_results.json
+.venv/bin/python evaluate.py --database finance --questions mixed_questions.json --output finance_results.json
+.venv/bin/python evaluate.py --questions mixed_questions.json --benchmark-type unseen --output unseen_results.json
+.venv/bin/python evaluate.py --regrade mixed_results.json --questions mixed_questions.json --output mixed_regrade.json
+```
+
+Use a separate `--output` path so the saved Sephora development files `eval_results.json` and `eval_results_baseline_raw.json` are not overwritten. Live evaluation calls the model and should be run only after approval.

@@ -246,7 +246,7 @@ class ToolsTestCase(unittest.TestCase):
         self.assertFalse(result["truncated"])
 
     def test_authorizer_denies_writes_attach_detach_independently_of_parser(self):
-        conn = tools._connect_readonly()
+        conn = tools._connect_readonly(tools.DB_PATH)
         try:
             conn.set_authorizer(tools._authorizer(allow_table_info=False))
             denied = [
