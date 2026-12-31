@@ -1,6 +1,20 @@
 # Pinterest-Building-an-internal-data-science-agent
 https://medium.com/pinterest-engineering/building-an-internal-data-science-agent-at-pinterest-fa90771b8dd4
 
+## Automated tests
+
+The deterministic CI suite does not need `beauty.db`, `finance.db`, CSV files, `.env`, or an OpenAI API key. Importing `agent.py` does not create an OpenAI client. Jenkins runs this suite with:
+
+```bash
+.venv/bin/python -m unittest discover -v
+```
+
+The four full-dataset validation tests need the real `beauty.db` and `finance.db` files. They are local-only and are not collected by `unittest discover`:
+
+```bash
+.venv/bin/python -m unittest full_dataset.validate_beauty_unseen full_dataset.validate_finance -v
+```
+
 ## Evaluation and Benchmark Results
 
 These figures are a **development benchmark**, not an unseen test set. The 20 questions, reference SQL, and expected answers were available while the agent and grader were built. They measure this development run only.

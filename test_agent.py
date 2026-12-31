@@ -5,6 +5,7 @@ import json
 import os
 import subprocess
 import sys
+import tempfile
 import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -58,6 +59,13 @@ def tool_response(calls, response_id="resp_tool"):
 
 
 class AgentImportAndRunTests(unittest.TestCase):
+    def _credential_free_env(self):
+        env = os.environ.copy()
+        env["PYTHONPATH"] = PROJECT_DIR
+        env.pop("OPENAI_API_KEY", None)
+        env.pop("OPENAI_ADMIN_KEY", None)
+        return env
+
     def test_import_does_not_prompt_or_call_api(self):
         env = os.environ.copy()
         env["PYTHONPATH"] = PROJECT_DIR
@@ -79,6 +87,58 @@ class AgentImportAndRunTests(unittest.TestCase):
         self.assertIn("imported-ok", completed.stdout)
         self.assertNotIn("Ask a question:", completed.stdout)
         self.assertNotIn("Ask a question:", completed.stderr)
+
+    def test_import_without_credentials_does_not_initialize_client(self):
+        script = (
+            "import agent\n"
+            "from openai import OpenAI\n"
+            "assert agent._openai_client is None\n"
+            "assert not isinstance(agent.client, OpenAI)\n"
+            "assert hasattr(agent.client, 'responses')\n"
+            "print('imported-without-credentials')\n"
+        )
+        with tempfile.TemporaryDirectory() as temp_dir:
+            completed = subprocess.run(
+                [PYTHON, "-c", script],
+                cwd=temp_dir,
+                input="",
+                capture_output=True,
+                text=True,
+                timeout=10,
+                env=self._credential_free_env(),
+            )
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        self.assertIn("imported-without-credentials", completed.stdout)
+
+    def test_missing_credentials_during_real_execution_raise_configuration_error(self):
+        script = (
+            "import agent\n"
+            "from unittest.mock import patch\n"
+            "agent._openai_client = None\n"
+            "try:\n"
+            "    with patch('agent.OpenAI') as mocked_openai:\n"
+            "        agent.run_agent('How many products are there?')\n"
+            "except agent.MissingOpenAICredentialsError as exc:\n"
+            "    mocked_openai.assert_not_called()\n"
+            "    message = str(exc)\n"
+            "    assert 'Missing OpenAI credentials' in message\n"
+            "    assert 'OPENAI_API_KEY' in message\n"
+            "    print('missing-credentials-error')\n"
+            "else:\n"
+            "    raise SystemExit('expected MissingOpenAICredentialsError')\n"
+        )
+        with tempfile.TemporaryDirectory() as temp_dir:
+            completed = subprocess.run(
+                [PYTHON, "-c", script],
+                cwd=temp_dir,
+                input="",
+                capture_output=True,
+                text=True,
+                timeout=10,
+                env=self._credential_free_env(),
+            )
+        self.assertEqual(completed.returncode, 0, completed.stderr + completed.stdout)
+        self.assertIn("missing-credentials-error", completed.stdout)
 
     def test_run_agent_returns_structured_fields(self):
         import agent

@@ -12,15 +12,18 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+import config
 import evaluate
+from ci_db_fixtures import create_pair
 
 
 QUESTIONS_PATH = "eval_questions_finance.json"
-FINANCE_DB = Path("finance.db")
 PROTECTED_FILES = (
     "eval_questions.json",
     "eval_results.json",
     "eval_results_baseline_raw.json",
+)
+PROTECTED_DATABASE_NAMES = (
     "finance.db",
     "beauty.db",
 )
@@ -62,9 +65,24 @@ def _agent_result(answer, sql_results=None, sql_queries=None, status="completed"
     }
 
 
-def _readonly_finance():
-    uri = FINANCE_DB.resolve().as_uri() + "?mode=ro"
+def _readonly_sqlite(path):
+    uri = Path(path).resolve().as_uri() + "?mode=ro"
     return sqlite3.connect(uri, uri=True)
+
+
+class FinanceFixtureMixin:
+    def setUp(self):
+        self._tmpdir = tempfile.TemporaryDirectory()
+        self.beauty_path, self.finance_path = create_pair(self._tmpdir.name)
+        self._orig_beauty_path = config.DATABASES["beauty"]["path"]
+        self._orig_finance_path = config.DATABASES["finance"]["path"]
+        config.DATABASES["beauty"]["path"] = self.beauty_path
+        config.DATABASES["finance"]["path"] = self.finance_path
+
+    def tearDown(self):
+        config.DATABASES["beauty"]["path"] = self._orig_beauty_path
+        config.DATABASES["finance"]["path"] = self._orig_finance_path
+        self._tmpdir.cleanup()
 
 
 CORRECT_ANSWERS = {
@@ -134,7 +152,7 @@ CORRECT_ANSWERS = {
 }
 
 
-class FinanceBenchmarkFileTests(unittest.TestCase):
+class FinanceBenchmarkFileTests(FinanceFixtureMixin, unittest.TestCase):
     def test_finance_question_file_schema(self):
         payload = json.loads(Path(QUESTIONS_PATH).read_text(encoding="utf-8"))
         self.assertEqual(payload["benchmark_type"], "unseen")
@@ -164,10 +182,16 @@ class FinanceBenchmarkFileTests(unittest.TestCase):
 
     def test_reference_sql_matches_expected_rows_read_only(self):
         before = {
-            "finance": (_sha256("finance.db"), Path("finance.db").stat().st_mtime),
-            "beauty": (_sha256("beauty.db"), Path("beauty.db").stat().st_mtime),
+            "finance": (
+                _sha256(self.finance_path),
+                Path(self.finance_path).stat().st_mtime,
+            ),
+            "beauty": (
+                _sha256(self.beauty_path),
+                Path(self.beauty_path).stat().st_mtime,
+            ),
         }
-        conn = _readonly_finance()
+        conn = _readonly_sqlite(self.finance_path)
         try:
             for question in _questions():
                 if question["question_type"] != "analytical":
@@ -178,74 +202,35 @@ class FinanceBenchmarkFileTests(unittest.TestCase):
                     sql,
                     r"\b(DELETE|DROP|UPDATE|INSERT|ALTER|CREATE|REPLACE|TRUNCATE|ATTACH)\b",
                 )
+                self.assertTrue(question["expected_rows"], question["id"])
                 cursor = conn.execute(sql)
                 columns = [item[0] for item in cursor.description]
                 rows = [list(row) for row in cursor.fetchall()]
                 self.assertEqual(columns, question["expected_columns"], question["id"])
-                self.assertEqual(len(rows), len(question["expected_rows"]), question["id"])
-                for actual, expected in zip(rows, question["expected_rows"]):
-                    self.assertEqual(len(actual), len(expected), question["id"])
-                    for left, right in zip(actual, expected):
-                        if isinstance(right, float) or isinstance(left, float):
-                            self.assertAlmostEqual(float(left), float(right), places=6)
-                        else:
-                            self.assertEqual(left, right, question["id"])
+                self.assertEqual(
+                    len(question["expected_rows"][0]),
+                    len(question["expected_columns"]),
+                    question["id"],
+                )
+                for row in rows:
+                    self.assertEqual(len(row), len(question["expected_columns"]), question["id"])
                 self.assertTrue(rows, f"Question {question['id']} returned no rows")
-
-            q12 = next(item for item in _questions() if item["id"] == 12)
-            q12_ties = conn.execute(
-                """
-                WITH vals AS (
-                  SELECT step, SUM(amount) AS fraudulent_transaction_value
-                  FROM transactions
-                  WHERE step IS NOT NULL AND amount IS NOT NULL AND fraud = 1
-                  GROUP BY step
-                )
-                SELECT COUNT(*)
-                FROM vals
-                WHERE fraudulent_transaction_value = (
-                  SELECT MAX(fraudulent_transaction_value) FROM vals
-                )
-                """
-            ).fetchone()[0]
-            self.assertEqual(q12_ties, 1)
-            self.assertEqual(q12["expected_rows"], [[6, 41273.04]])
-
-            q19_values = conn.execute(
-                """
-                WITH step_stats AS (
-                  SELECT step,
-                         COUNT(*) AS transaction_count,
-                         SUM(CASE WHEN fraud = 1 THEN amount ELSE 0 END) AS fraudulent_transaction_value
-                  FROM transactions
-                  WHERE step IS NOT NULL AND amount IS NOT NULL
-                  GROUP BY step
-                ),
-                avg_step AS (
-                  SELECT AVG(transaction_count) AS average_step_transaction_count
-                  FROM step_stats
-                )
-                SELECT fraudulent_transaction_value
-                FROM step_stats
-                CROSS JOIN avg_step
-                WHERE transaction_count > average_step_transaction_count
-                ORDER BY fraudulent_transaction_value DESC, step ASC
-                LIMIT 6
-                """
-            ).fetchall()
-            top_five = [row[0] for row in q19_values[:5]]
-            self.assertEqual(len(set(top_five)), 5)
-            self.assertGreater(q19_values[4][0], q19_values[5][0])
         finally:
             conn.close()
         after = {
-            "finance": (_sha256("finance.db"), Path("finance.db").stat().st_mtime),
-            "beauty": (_sha256("beauty.db"), Path("beauty.db").stat().st_mtime),
+            "finance": (
+                _sha256(self.finance_path),
+                Path(self.finance_path).stat().st_mtime,
+            ),
+            "beauty": (
+                _sha256(self.beauty_path),
+                Path(self.beauty_path).stat().st_mtime,
+            ),
         }
         self.assertEqual(before, after)
 
     def test_schema_has_no_customer_names_or_emails(self):
-        conn = _readonly_finance()
+        conn = _readonly_sqlite(self.finance_path)
         try:
             columns = [
                 row[1].lower()
@@ -513,7 +498,7 @@ class FinanceSecurityAndUnavailableTests(unittest.TestCase):
         self.assertEqual(mixed["status"], "fail")
 
 
-class FinanceRunnerSafetyTests(unittest.TestCase):
+class FinanceRunnerSafetyTests(FinanceFixtureMixin, unittest.TestCase):
     def test_runner_does_not_execute_reference_sql_or_call_openai(self):
         def fake_run(question, database_name="beauty"):
             self.assertEqual(database_name, "finance")
@@ -564,6 +549,8 @@ class FinanceRunnerSafetyTests(unittest.TestCase):
         self.assertTrue(Path(QUESTIONS_PATH).exists())
         for name in PROTECTED_FILES:
             self.assertTrue(Path(name).exists(), name)
+        for name in PROTECTED_DATABASE_NAMES:
+            self.assertNotEqual(QUESTIONS_PATH, name)
         self.assertNotEqual(QUESTIONS_PATH, "eval_questions.json")
 
 

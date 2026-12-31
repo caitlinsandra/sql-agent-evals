@@ -10,7 +10,50 @@ from tools import run_sql
 from logger import log_event, log_model_call, log_tool_call
 
 load_dotenv()
-client = OpenAI()
+
+_openai_client = None
+
+
+class MissingOpenAICredentialsError(RuntimeError):
+    """Raised when a real model call is attempted without OpenAI credentials."""
+
+
+def get_client():
+    """Return the OpenAI client, creating it only for real model execution."""
+    global _openai_client
+    if _openai_client is not None:
+        return _openai_client
+
+    load_dotenv()
+    api_key = os.getenv("OPENAI_API_KEY") or os.getenv("OPENAI_ADMIN_KEY")
+    if not api_key:
+        raise MissingOpenAICredentialsError(
+            "Missing OpenAI credentials. Set OPENAI_API_KEY or OPENAI_ADMIN_KEY, "
+            "or add the key to a .env file, before running the agent."
+        )
+
+    _openai_client = OpenAI()
+    return _openai_client
+
+
+class _LazyResponses:
+    """Stand-in for client.responses so tests can patch create without a key."""
+
+    def create(self, **kwargs):
+        return get_client().responses.create(**kwargs)
+
+
+class _LazyOpenAIClient:
+    """Import-safe client proxy. The real OpenAI client is created on first use."""
+
+    def __init__(self):
+        self.responses = _LazyResponses()
+
+    def __getattr__(self, name):
+        return getattr(get_client(), name)
+
+
+client = _LazyOpenAIClient()
 
 MAX_ROUNDS = 8
 MODEL_NAME = "gpt-6.3-astra"
