@@ -36,22 +36,21 @@ pipeline {
 
         stage('Run Tests') {
             steps {
-                sh '.venv/bin/python -m unittest discover -v'
+                sh '.venv/bin/python -m xmlrunner discover -v -o test-reports'
             }
         }
     }
 
     post {
+        always {
+            junit 'test-reports/*.xml'
+            echo 'Pipeline execution completed.'
+        }
         success {
             echo 'All automated tests passed!'
         }
-
         failure {
             echo 'Pipeline failed. Check console output.'
-        }
-
-        always {
-            echo 'Pipeline execution completed.'
         }
     }
 }

@@ -5,6 +5,7 @@ httpcore2==2.18.2
 httpx2==2.18.2
 idna==3.22
 jiter==0.21.0
+lxml==6.2.1
 numpy==2.6.0
 openai==3.76.1
 pandas==3.1.2
@@ -17,3 +18,4 @@ truststore==0.10.5
 typing-inspection==0.4.5
 typing_extensions==4.16.0
 tzdata==2026.6
+unittest-xml-reporting==4.0.0
