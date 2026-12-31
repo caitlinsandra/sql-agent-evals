@@ -1,6 +1,10 @@
 pipeline {
     agent any
 
+    triggers {
+        pollSCM('H/5 * * * *')
+    }
+
     environment {
         PYTHON = '/Library/Frameworks/Python.framework/Versions/3.13/bin/python3'
     }
