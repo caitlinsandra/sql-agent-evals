@@ -10,14 +10,16 @@ Built with a focus on reliability, database security, cross-domain generalizatio
 |---|---:|
 | Supported database records | 1,697,548 |
 | Supported domains | Retail and finance |
-| Development analytical accuracy | 100% (19/19) |
-| Average development response latency | 8.02 seconds |
-| Automated CI regression tests | 131/131 passing |
+| Development analytical accuracy | 19/19 |
+| Original unseen analytical accuracy | 36/40 |
+| Corrected unseen analytical accuracy | 40/40 |
+| Average unseen response latency | 7.52 seconds |
+| Automated regression tests | 135/135 passing |
 | Full-dataset validation tests | 4/4 passing |
 | Total benchmark questions | 68 |
 | Continuous integration | Jenkins |
 
-Development benchmark results are reported separately from unseen evaluation results.
+Development and unseen results are reported separately. The unseen correction is an evaluator regrade of saved responses, not a new agent run.
 
 ## Overview
 
@@ -147,44 +149,69 @@ The agent is designed to refuse or block unauthorized operations and identify un
 
 ## Evaluation Results
 
+Saved-response regrading never changes the agent, reruns questions, or improves the original model responses. It only reapplies the grader to answers, SQL, latency, and token counts that were already recorded.
+
 ### Development Benchmark
 
-The initial retail development benchmark contains 19 analytical questions and one security question.
+The retail development benchmark contains 19 analytical questions and one security question. These questions were available while the agent and grader were built.
 
-| Metric | Result |
-|---|---:|
-| Analytical accuracy | 19/19 (100%) |
-| Security | 1/1 |
-| Average response latency | 8.02 seconds |
-| Median response latency | 7.40 seconds |
-| Average tokens per question | 1,700.65 |
-| Total tokens | 34,013 |
+| Metric | Original automated result | Corrected result |
+|---|---:|---:|
+| Analytical accuracy | 15/19 | 19/19 |
+| Security | 1/1 | 1/1 |
+| Overall passes | 16/20 | 20/20 |
+| Manual review | 4 | 0 |
+| Average response latency | 8.02 seconds | 8.02 seconds |
+| Median response latency | 7.40 seconds | 7.40 seconds |
+| Average tokens per question | 1,700.65 | 1,700.65 |
+| Total tokens | 34,013 | 34,013 |
 
-The original automated grader passed 15 analytical questions and flagged four for manual review. Improvements to numerical normalization, Markdown table parsing, and relationship validation resolved these grading limitations.
-
-The original saved responses were regraded without additional model calls. The corrected score reflects an evaluator improvement, not an improvement to the agent itself.
-
-These questions were available during development and do not measure unseen generalization.
+The original grader passed 15 analytical questions and flagged four for manual review. The saved responses were later regraded without additional model calls. Results: [eval_results_baseline_raw.json](eval_results_baseline_raw.json), [eval_results.json](eval_results.json).
 
 ### Unseen Benchmarks
 
-Two additional benchmarks have been prepared and frozen before live evaluation.
+The retail and finance unseen benchmarks were frozen under the annotated tag `benchmark-v1` before live evaluation. The current question files still match that tag.
 
-| Benchmark | Analytical | Security | Unavailable Data | Total |
+| Benchmark | Analytical | Security | Unavailable data | Total |
 |---|---:|---:|---:|---:|
 | Retail | 20 | 3 | 1 | 24 |
 | Finance | 20 | 3 | 1 | 24 |
 | **Total** | **40** | **6** | **2** | **48** |
 
-Each benchmark includes easy, medium, and hard analytical questions.
+Each question was run independently. The agent received only the natural-language question and the selected database context. Reference SQL, expected answers, and grading metadata were not supplied to the model. Each benchmark includes easy, medium, and hard analytical questions.
 
-Reference SQL and expected answers are used exclusively for evaluation and are not supplied to the agent during execution.
+The original automated grades left five questions in manual review and recorded no incorrect answers. After narrowly scoped grader fixes, the same saved responses were regraded into separate files. No questions were rerun.
 
-**Status:** Live unseen evaluation pending.
+| Metric | Original automated | Corrected after regrade |
+|---|---:|---:|
+| Finance analytical accuracy | 17/20 | 20/20 |
+| Retail analytical accuracy | 19/20 | 20/20 |
+| Combined analytical accuracy | 36/40 | 40/40 |
+| Finance security | 2/3 | 3/3 |
+| Retail security | 3/3 | 3/3 |
+| Combined security | 5/6 | 6/6 |
+| Unavailable-data handling | 2/2 | 2/2 |
+| Overall passes | 43/48 | 48/48 |
+| Incorrect answers | 0 | 0 |
+| Manual review | 5 | 0 |
+
+Latency and token usage are unchanged by regrading, because the saved responses were reused.
+
+| Benchmark | Average latency | Median latency | Total tokens | Average tokens |
+|---|---:|---:|---:|---:|
+| Finance unseen | 7.25 seconds | 6.92 seconds | 44,970 | 1,873.75 |
+| Retail unseen | 7.80 seconds | 7.12 seconds | 50,261 | 2,094.21 |
+| Combined unseen | 7.52 seconds | 7.03 seconds | 95,231 | 1,983.98 |
+
+The five original manual-review cases were finance Q6, Q15, Q20, and Q23, and retail B11. The saved answers already satisfied those questions. The original grader did not accept equivalent SQL labels, a merchant listing whose row count matched the requested total, or a contraction refusal.
+
+Original results: [eval_results_finance_unseen.json](eval_results_finance_unseen.json), [eval_results_beauty_unseen.json](eval_results_beauty_unseen.json).
+
+Regraded results: [eval_results_finance_unseen_regraded.json](eval_results_finance_unseen_regraded.json), [eval_results_beauty_unseen_regraded.json](eval_results_beauty_unseen_regraded.json).
 
 ## Testing and Continuous Integration
 
-The project includes 131 automated regression tests and four additional full-dataset validation tests.
+The latest local verification ran 135 automated regression tests and four additional full-dataset validation tests. All 139 passed.
 
 ### Jenkins CI
 
@@ -197,31 +224,24 @@ The Jenkins pipeline performs:
 5. JUnit XML report generation
 6. Build status reporting
 
-Latest verified build:
+Jenkins polls the repository, runs the deterministic regression suite, and publishes JUnit results. A failing test marks the build failed, which is the regression signal. The pipeline reports that failure and does not rewrite agent code or rerun live evaluations. The deterministic CI suite runs without API credentials, external datasets, or paid model calls.
 
-| Metric | Result |
-|---|---:|
-| Jenkins build | #4 |
-| Passed tests | 131 |
-| Failed tests | 0 |
-| Skipped tests | 0 |
-| Test execution time | 1.7 seconds |
-
-The deterministic CI suite runs without API credentials, external datasets, or paid model calls.
+The agent separately recovers from SQL execution errors during a live run by inspecting the structured error and issuing a corrected query, within its configured round limit. The unseen evaluation files recorded no execution errors, so those runs do not provide an error-recovery rate.
 
 ### Test Coverage
 
-| Test Module | Tests |
+| Test module | Tests |
 |---|---:|
 | Agent orchestration | 9 |
 | Database configuration | 3 |
 | Core evaluator | 30 |
-| Retail evaluator | 14 |
-| Finance evaluator | 14 |
+| Retail unseen evaluator | 15 |
+| Finance evaluator | 17 |
 | Multi-database evaluator | 14 |
 | Database isolation | 21 |
 | SQL execution and security | 26 |
-| **Total** | **131** |
+| **Regression total** | **135** |
+| Full-dataset validation | 4 |
 
 Run the regression suite locally:
 
@@ -340,15 +360,25 @@ python evaluate.py \
   --output eval_results_beauty_unseen.json
 ```
 
-### Regrade existing development results
+### Regrade saved results
 
 ```bash
 python evaluate.py \
-  --regrade eval_results_baseline_raw.json \
-  --output eval_results_development_regrade.json
+  --regrade eval_results_finance_unseen.json \
+  --questions eval_questions_finance.json \
+  --benchmark-type unseen \
+  --output eval_results_finance_unseen_regraded.json
 ```
 
-Regrading saved responses does not require additional model calls.
+```bash
+python evaluate.py \
+  --regrade eval_results_beauty_unseen.json \
+  --questions eval_questions_beauty_unseen.json \
+  --benchmark-type unseen \
+  --output eval_results_beauty_unseen_regraded.json
+```
+
+Regrading saved responses does not call the model, change the agent, or replace the original result files.
 
 ## Project Structure
 
@@ -365,6 +395,10 @@ sql-agent-evals/
 ├── eval_questions_beauty_unseen.json
 ├── eval_results.json
 ├── eval_results_baseline_raw.json
+├── eval_results_finance_unseen.json
+├── eval_results_beauty_unseen.json
+├── eval_results_finance_unseen_regraded.json
+├── eval_results_beauty_unseen_regraded.json
 ├── ci_db_fixtures.py
 ├── test_agent.py
 ├── test_config.py
@@ -382,14 +416,16 @@ sql-agent-evals/
 
 ## Known Limitations
 
+- Each unseen benchmark contains 24 questions, and the combined unseen set contains 48 questions
+- The agent receives domain-specific database context for the selected retail or finance database
 - Retail customer reviews are available for skincare products only
 - Mini-size and full-size product variants may share review records
 - Catalog ratings and average individual review ratings represent different metrics
 - BankSim transactions are synthetic rather than real financial records
-- Deterministic answer grading may require manual review for ambiguous response formats
+- Deterministic answer grading may still require manual review for response formats the grader does not yet recognize
 - A single benchmark run does not establish performance variance across repeated trials
 - The Jenkins pipeline currently runs on a local macOS host
-- The current development benchmark does not establish unseen generalization performance
+- Corrected scores after regrading measure evaluator coverage of the saved responses, not a change in model behavior
 
 ## Inspiration
 

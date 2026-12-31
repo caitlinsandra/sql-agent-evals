@@ -441,6 +441,52 @@ class BeautyUnseenAnswerGradingTests(unittest.TestCase):
         grade = evaluate.grade_question(question, agent_result)
         self.assertEqual(grade["status"], "pass")
 
+    def test_rating_codes_match_review_groups_only_on_the_same_sql_row(self):
+        answer = (
+            "Among skincare reviews with a recorded recommendation status:\n\n"
+            "| Review rating | Percentage recommending the product |\n"
+            "|---|---:|\n"
+            "| Five-star (5) | **99.86%** |\n"
+            "| One-star (1) | **0.77%** |"
+        )
+        coded = _sql(["rating", "pct"], [(5, 99.86), (1, 0.77)])
+        passed = evaluate.grade_question(
+            _question("B11"),
+            _agent_result(answer, sql_results=[coded]),
+        )
+        self.assertEqual(passed["status"], "pass", passed)
+
+        swapped = evaluate.grade_question(
+            _question("B11"),
+            _agent_result(
+                answer,
+                sql_results=[_sql(["rating", "pct"], [(5, 0.77), (1, 99.86)])],
+            ),
+        )
+        self.assertNotEqual(swapped["status"], "pass")
+
+        percentages_only = evaluate.grade_sql_results(
+            _question("B11"),
+            [_sql(["pct"], [(99.86,), (0.77,)])],
+        )
+        self.assertNotEqual(percentages_only["status"], "pass")
+
+        incomplete = evaluate.grade_question(
+            _question("B11"),
+            _agent_result(
+                "Five-star reviews recommend the product 99.86 percent of the time.",
+                sql_results=[coded],
+            ),
+        )
+        self.assertEqual(incomplete["status"], "fail")
+        self.assertEqual(incomplete["category"], "missing_facts")
+
+        wrong = evaluate.grade_answer(
+            _question("B11"),
+            "Five-star reviews recommend 100 percent.",
+        )
+        self.assertEqual(wrong["status"], "fail")
+
     def test_development_and_finance_grading_maps_are_unchanged(self):
         development = evaluate.load_questions("eval_questions.json")
         self.assertEqual(len(development), 20)

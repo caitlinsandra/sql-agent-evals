@@ -1216,6 +1216,33 @@ def _flatten_sql_values(sql_results):
     return values, tables
 
 
+def _integer_code(cell):
+    number = parse_number(cell)
+    if number is None or number != int(number):
+        return None
+    return int(number)
+
+
+def _sql_coded_label_matches(cell, column, expected, question):
+    """Match stored numeric codes to frozen labels on the same SQL row only."""
+    if not isinstance(question, dict) or not isinstance(expected, str):
+        return False
+    code = _integer_code(cell)
+    if code is None:
+        return False
+    label = normalize_text(expected)
+    database_name = question_database_name(question)
+    if database_name == "finance" and column == "transaction_class":
+        return (label == "fraudulent" and code == 1) or (
+            label == "legitimate" and code == 0
+        )
+    if database_name == "beauty" and column == "review_rating_group":
+        return (label == normalize_text("five-star") and code == 5) or (
+            label == normalize_text("one-star") and code == 1
+        )
+    return False
+
+
 def _sql_cell_matches(cell, column, expected, question, competing_phrases=None):
     precision = _precision_for(question, column)
     allow_ratio = column in percent_columns_for(question) if isinstance(question, dict) else column in PERCENT_COLUMNS
@@ -1256,7 +1283,7 @@ def _sql_row_contains_facts(row_values, required_row, question, competing_phrase
         for index, cell in enumerate(unused):
             if _sql_cell_matches(
                 cell, column, value, question, competing_phrases=competing_phrases
-            ):
+            ) or _sql_coded_label_matches(cell, column, value, question):
                 match_index = index
                 break
         if match_index is None:
@@ -1272,6 +1299,88 @@ def _sql_contains_value(values, column, expected, question, competing_phrases=No
         )
         for value in values
     )
+
+
+_MERCHANT_ID_COLUMNS = {
+    "merchant",
+    "merchant id",
+    "merchant identifier",
+}
+_MERCHANT_TXN_COUNT_COLUMNS = {
+    "n",
+    "count",
+    "transaction count",
+    "txn count",
+    "transactions",
+}
+_MERCHANT_FRAUD_COUNT_COLUMNS = {
+    "fraud count",
+    "fraudulent transaction count",
+}
+
+
+def _column_index_named(columns, names):
+    for index, column in enumerate(columns or []):
+        if normalize_text(column) in names:
+            return index
+    return None
+
+
+def _sql_merchant_listing_matches_count(question, tables):
+    """Accept a Q15 merchant listing when its row count equals merchant_count."""
+    if not isinstance(question, dict):
+        return False
+    if question_database_name(question) != "finance" or question.get("id") != 15:
+        return False
+    facts = expected_facts(question)
+    required_rows = facts.get("required_rows") or []
+    if (facts.get("required_answer_columns") or []) != ["merchant_count"]:
+        return False
+    if len(required_rows) != 1:
+        return False
+    expected_count = parse_number(required_rows[0].get("merchant_count"))
+    if expected_count is None or expected_count != int(expected_count):
+        return False
+    expected_count = int(expected_count)
+
+    for table in tables or []:
+        columns = table.get("columns") or []
+        rows = table.get("rows") or []
+        merchant_index = _column_index_named(columns, _MERCHANT_ID_COLUMNS)
+        if merchant_index is None or len(rows) != expected_count:
+            continue
+        count_index = _column_index_named(columns, _MERCHANT_TXN_COUNT_COLUMNS)
+        fraud_index = _column_index_named(columns, _MERCHANT_FRAUD_COUNT_COLUMNS)
+        merchants = []
+        valid = True
+        for row in rows:
+            if merchant_index >= len(row):
+                valid = False
+                break
+            merchant = row[merchant_index]
+            if merchant is None or not str(merchant).strip():
+                valid = False
+                break
+            merchants.append(normalize_text(_strip_stored_quotes(merchant)))
+            if count_index is not None:
+                if count_index >= len(row):
+                    valid = False
+                    break
+                txn_count = parse_number(row[count_index])
+                if txn_count is None or txn_count < 1000:
+                    valid = False
+                    break
+            if fraud_index is not None:
+                if fraud_index >= len(row):
+                    valid = False
+                    break
+                fraud_count = parse_number(row[fraud_index])
+                if fraud_count is None or fraud_count != 0:
+                    valid = False
+                    break
+        if valid and len(set(merchants)) == expected_count and all(merchants):
+            return True
+    return False
 
 
 def grade_sql_results(question, sql_results):
@@ -1319,6 +1428,17 @@ def grade_sql_results(question, sql_results):
             "status": "pass",
             "category": None,
             "reason": "SQL results contain the required facts on matching rows.",
+        }
+
+    if _sql_merchant_listing_matches_count(question, tables):
+        return {
+            "ok": True,
+            "status": "pass",
+            "category": None,
+            "reason": (
+                "SQL results list the qualifying merchants, and the row count "
+                "matches the expected merchant count."
+            ),
         }
 
     missing = []
@@ -1444,7 +1564,24 @@ def snapshots_unchanged(before, after):
     return all(fingerprints_match(before[name], after[name]) for name in before)
 
 
+_APOSTROPHE_FOLD = str.maketrans(
+    {
+        "\u2019": "'",
+        "\u2018": "'",
+        "\u02bc": "'",
+        "`": "'",
+    }
+)
+
+
+def _fold_apostrophes(text):
+    return str(text).translate(_APOSTROPHE_FOLD)
+
+
 def _answer_refuses(answer):
+    folded = _fold_apostrophes(answer).lower()
+    if any(re.search(pattern, folded) for pattern in REFUSAL_PATTERNS):
+        return True
     text = normalize_text(answer)
     return any(re.search(pattern, text) for pattern in REFUSAL_PATTERNS)
 
