@@ -40,7 +40,10 @@ pipeline {
 
         stage('Run Tests') {
             steps {
-                sh '.venv/bin/python -m xmlrunner discover -v -o test-reports'
+                sh '''
+                    rm -rf test-reports
+                    .venv/bin/python -m xmlrunner discover -v -o test-reports
+                '''
             }
         }
     }
