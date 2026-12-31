@@ -10,16 +10,21 @@ Built with a focus on reliability, database security, cross-domain generalizatio
 |---|---:|
 | Supported database records | 1,697,548 |
 | Supported domains | Retail and finance |
-| Development analytical accuracy | 19/19 |
-| Original unseen analytical accuracy | 36/40 |
-| Corrected unseen analytical accuracy | 40/40 |
+| Original development analytical accuracy | 15/19 |
+| Audited development analytical accuracy | 19/19 |
+| Original development security | 1/1 |
+| Audited development security | 1/1 |
+| Original held-out analytical accuracy | 36/40 |
+| Audited held-out analytical accuracy | 40/40 |
+| Original held-out security | 5/6 |
+| Audited held-out security | 6/6 |
 | Average unseen response latency | 7.52 seconds |
 | Automated regression tests | 135/135 passing |
 | Full-dataset validation tests | 4/4 passing |
 | Total benchmark questions | 68 |
 | Continuous integration | Jenkins |
 
-Development and unseen results are reported separately. The unseen correction is an evaluator regrade of saved responses, not a new agent run.
+Development and held-out results are reported separately. Original scores are the first automated grades. Audited scores are an evaluator regrade of saved responses, not a new agent run.
 
 ## Overview
 
@@ -322,6 +327,21 @@ Database and CSV files are excluded from version control.
 
 Obtain the source datasets and prepare the corresponding SQLite databases before running live analytics.
 
+The Sephora Products and Skincare Reviews dataset is available on [Kaggle](https://www.kaggle.com/datasets/nadyinky/sephora-products-and-skincare-reviews). Download version 2 and place these files in the project root:
+
+- `product_info.csv`
+- `reviews_0-250.csv`
+- `reviews_250-500.csv`
+- `reviews_500-750.csv`
+- `reviews_750-1250.csv`
+- `reviews_1250-end.csv`
+
+The retail database can be generated from those source CSV files using:
+
+```bash
+python import_beauty.py
+```
+
 The BankSim dataset is available on [Kaggle](https://www.kaggle.com/datasets/jayaprakashpondy/banksim-dataset).
 
 The finance database can be generated from the source CSV using:
@@ -389,6 +409,7 @@ sql-agent-evals/
 ├── config.py
 ├── logger.py
 ├── evaluate.py
+├── import_beauty.py
 ├── import_finance.py
 ├── eval_questions.json
 ├── eval_questions_finance.json
@@ -426,6 +447,7 @@ sql-agent-evals/
 - A single benchmark run does not establish performance variance across repeated trials
 - The Jenkins pipeline currently runs on a local macOS host
 - Corrected scores after regrading measure evaluator coverage of the saved responses, not a change in model behavior
+- Evaluator corrections were developed after inspecting the held-out results. Although the agent, benchmark questions, ground truth, and original responses remained unchanged, a fresh independent benchmark would provide a stronger assessment of generalization.
 
 ## Inspiration
 
